@@ -10,7 +10,14 @@ if (args.Length != 3)
 try
 {
     var root = ReadObject(args[0]);
-    Merge(root, ReadObject(args[1]));
+    if (File.Exists(args[1]))
+    {
+        Merge(root, ReadObject(args[1]));
+    }
+    else
+    {
+        Console.WriteLine("No environment overlay found. Using base configuration.");
+    }
     var output = Path.GetFullPath(args[2]);
     Directory.CreateDirectory(Path.GetDirectoryName(output)!);
     File.WriteAllText(output, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));

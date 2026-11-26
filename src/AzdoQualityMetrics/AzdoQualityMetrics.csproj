@@ -37,7 +37,6 @@
       <_TransformProject>$(MSBuildProjectDirectory)/../../tools/ConfigTransform/ConfigTransform.csproj</_TransformProject>
       <MergedAppSettings>$(IntermediateOutputPath)merged-config/appsettings.json</MergedAppSettings>
     </PropertyGroup>
-    <Error Condition="!Exists('$(_EnvironmentSettingsFile)')" Text="Configuration overlay not found: $(_EnvironmentSettingsFile)" />
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="dotnet run --project &quot;$(_TransformProject)&quot; --configuration Release -- &quot;$(MSBuildProjectDirectory)/appsettings.json&quot; &quot;$(_EnvironmentSettingsFile)&quot; &quot;$(MergedAppSettings)&quot;" />
     <ItemGroup>
       <Content Include="$(MergedAppSettings)" Link="appsettings.json" TargetPath="appsettings.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
