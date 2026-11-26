@@ -14,6 +14,7 @@ public static class Bootstrap
 {
     public static void Configure(IServiceCollection services, IConfiguration configuration)
     {
+        services.AddSingleton<AzdoQualityMetrics.Logging.UiLogSink>();
         services.AddSingleton<IConfigurationService, ConfigurationService>();
         services.AddSingleton<IAzureDevOpsClient, AzureDevOpsClient>();
         services.AddSingleton<KpiCalculationService>();
