@@ -3,9 +3,9 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using AzdoQualityMetrics.ViewModels;
 using AzdoQualityMetrics.Views;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Configuration;
 using Serilog;
 
 namespace AzdoQualityMetrics;
@@ -13,21 +13,50 @@ namespace AzdoQualityMetrics;
 public partial class App : Application
 {
     private IHost? _host;
+
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
     public override void OnFrameworkInitializationCompleted()
     {
-        var configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        var configDirectory = AppContext.BaseDirectory;
         _host = Host.CreateDefaultBuilder()
-            .ConfigureAppConfiguration(c => { c.Sources.Clear(); c.AddJsonFile(configPath, optional: false, reloadOnChange: true); })
-            .UseSerilog((ctx, services, log) => log.MinimumLevel.Information().Enrich.FromLogContext().WriteTo.File(Path.Combine(AppContext.BaseDirectory, "logs", "log-.log"), rollingInterval: RollingInterval.Day, retainedFileCountLimit: 30).WriteTo.Debug())
-            .ConfigureServices((ctx, services) => Bootstrap.Configure(services, ctx.Configuration))
+            .ConfigureAppConfiguration((context, configuration) =>
+            {
+                configuration.Sources.Clear();
+                configuration.SetBasePath(configDirectory);
+                // Build-time MSBuild transformation has already merged the selected
+                // environment overlay into this single runtime configuration file.
+                configuration.AddJsonFile("appsettings.json", optional: false, reloadOnChange: true);
+                configuration.AddEnvironmentVariables(prefix: "AZDOQUALITYMETRICS_");
+            })
+            .UseSerilog((context, services, logger) => logger
+                .MinimumLevel.Information()
+                .Enrich.FromLogContext()
+                .WriteTo.File(
+                    Path.Combine(configDirectory, "logs", "log-.log"),
+                    rollingInterval: RollingInterval.Day,
+                    retainedFileCountLimit: 30)
+                .WriteTo.Debug())
+            .ConfigureServices((context, services) => Bootstrap.Configure(services, context.Configuration))
             .Build();
+
         _host.Start();
+
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow { DataContext = _host.Services.GetRequiredService<MainWindowViewModel>() };
-            desktop.Exit += (_, _) => { _host.StopAsync().GetAwaiter().GetResult(); _host.Dispose(); Log.CloseAndFlush(); };
+            desktop.MainWindow = new MainWindow
+            {
+                DataContext = _host.Services.GetRequiredService<MainWindowViewModel>()
+            };
+
+            desktop.Exit += (_, _) =>
+            {
+                _host.StopAsync().GetAwaiter().GetResult();
+                _host.Dispose();
+                Log.CloseAndFlush();
+            };
         }
+
         base.OnFrameworkInitializationCompleted();
     }
 }

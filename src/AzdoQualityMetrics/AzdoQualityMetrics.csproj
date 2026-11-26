@@ -1,8 +1,48 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault></PropertyGroup>
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <!-- DOTNET_ENVIRONMENT selects the overlay merged into the output appsettings.json. -->
+    <ConfigEnvironment Condition="'$(ConfigEnvironment)' == '' and '$(DOTNET_ENVIRONMENT)' != ''">$(DOTNET_ENVIRONMENT)</ConfigEnvironment>
+    <ConfigEnvironment Condition="'$(ConfigEnvironment)' == '' and '$(ASPNETCORE_ENVIRONMENT)' != ''">$(ASPNETCORE_ENVIRONMENT)</ConfigEnvironment>
+    <ConfigEnvironment Condition="'$(ConfigEnvironment)' == ''">Production</ConfigEnvironment>
+  </PropertyGroup>
+
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="11.2.3"/><PackageReference Include="Avalonia.Desktop" Version="11.2.3"/><PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3"/><PackageReference Include="Avalonia.Controls.DataGrid" Version="11.2.3"/><PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0"/>
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1"/><PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="8.0.1"/><PackageReference Include="Serilog.Extensions.Hosting" Version="8.0.0"/><PackageReference Include="Serilog.Sinks.File" Version="6.0.0"/><PackageReference Include="Serilog.Sinks.Debug" Version="3.0.0"/>
+    <PackageReference Include="Avalonia" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.2.3" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="8.0.1" />
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="8.0.0" />
+    <PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
+    <PackageReference Include="Serilog.Sinks.Debug" Version="3.0.0" />
   </ItemGroup>
-  <ItemGroup><None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest"/><AvaloniaResource Include="Assets\**"/></ItemGroup>
+
+  <!-- Never copy source config files directly. The merged file below is the only one shipped. -->
+  <ItemGroup>
+    <None Update="appsettings*.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+    <Content Update="appsettings*.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+
+  <Target Name="MergeEnvironmentAppSettings" BeforeTargets="AssignTargetPaths;GetCopyToPublishDirectoryItems" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_EnvironmentSettingsFile>$(MSBuildProjectDirectory)/appsettings.$(ConfigEnvironment).json</_EnvironmentSettingsFile>
+      <_TransformProject>$(MSBuildProjectDirectory)/../../tools/ConfigTransform/ConfigTransform.csproj</_TransformProject>
+      <MergedAppSettings>$(IntermediateOutputPath)merged-config/appsettings.json</MergedAppSettings>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_EnvironmentSettingsFile)')" Text="Configuration overlay not found: $(_EnvironmentSettingsFile)" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="dotnet run --project &quot;$(_TransformProject)&quot; --configuration Release -- &quot;$(MSBuildProjectDirectory)/appsettings.json&quot; &quot;$(_EnvironmentSettingsFile)&quot; &quot;$(MergedAppSettings)&quot;" />
+    <ItemGroup>
+      <Content Include="$(MergedAppSettings)" Link="appsettings.json" TargetPath="appsettings.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
+      <FileWrites Include="$(MergedAppSettings)" />
+    </ItemGroup>
+    <Message Importance="High" Text="Configuration environment: $(ConfigEnvironment)" />
+  </Target>
 </Project>

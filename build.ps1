@@ -1,7 +1,9 @@
-
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Debug",
+
+    [ValidateSet("Development", "Test", "Acceptance", "Production")]
+    [string]$Environment = "Development",
 
     [switch]$Restore,
     [switch]$Build,
@@ -12,7 +14,7 @@ param(
     [switch]$All
 )
 
-$env:DOTNET_ENVIRONMENT = "Development"
+$env:DOTNET_ENVIRONMENT = $Environment
 
 $ErrorActionPreference = "Stop"
 
@@ -41,6 +43,9 @@ if (-not ($Restore -or $Build -or $Test -or $Run -or $Publish -or $Clean -or $Al
 }
 
 Write-Host "AzdoQualityMetrics Build Tool" -ForegroundColor Green
+Write-Host "Configuration: $Configuration" -ForegroundColor Yellow
+Write-Host "Environment:   $Environment" -ForegroundColor Yellow
+
 dotnet --version
 
 if ($LASTEXITCODE -ne 0) {
