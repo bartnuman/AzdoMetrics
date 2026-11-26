@@ -12,6 +12,8 @@ param(
     [switch]$All
 )
 
+$env:DOTNET_ENVIRONMENT = "Development"
+
 $ErrorActionPreference = "Stop"
 
 $Solution = "AzdoQualityMetrics.sln"
