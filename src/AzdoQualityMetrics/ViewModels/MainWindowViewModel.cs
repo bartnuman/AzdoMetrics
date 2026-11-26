@@ -31,7 +31,38 @@ public partial class MainWindowViewModel : ObservableObject
  [RelayCommand] private async Task RefreshAreasAsync(){await RunAsync("Loading areas…",async ct=>{Areas.Clear();foreach(var a in await _api.GetAreasAsync(ct))Areas.Add(a);AddLog("Information",$"Loaded {Areas.Count} area roots");});}
  [RelayCommand] private async Task RefreshTypesAsync(){await RunAsync("Loading work item types…",async ct=>{WorkItemTypes.Clear();WorkItemTypeOptions.Clear();foreach(var t in await _api.GetWorkItemTypesAsync(ct)){WorkItemTypes.Add(t.Name);WorkItemTypeOptions.Add(new SelectableOption(t.Name,t.Name is "Product Backlog Item" or "User Story"));}AddLog("Information",$"Loaded {WorkItemTypes.Count} work item types");});}
  [RelayCommand] private async Task RefreshStatesAsync(){await RunAsync("Loading states…",async ct=>{CompletedStates.Clear();CompletedStateOptions.Clear();foreach(var state in (await _api.GetStatesAsync(ct)).Where(x=>x.Category=="Completed").Select(x=>x.Name).Distinct()){CompletedStates.Add(state);CompletedStateOptions.Add(new SelectableOption(state,true));}AddLog("Information",$"Loaded {CompletedStates.Count} completed states");});}
- [RelayCommand] private async Task GoAsync(){await RunAsync("Calculating KPI…",async ct=>{var sw=Stopwatch.StartNew();var areas=FlattenSelected(Areas).ToList();var selectedTypes=WorkItemTypeOptions.Where(x=>x.IsSelected).Select(x=>x.Name).ToList();var selectedStates=CompletedStateOptions.Where(x=>x.IsSelected).Select(x=>x.Name).ToList();var start=(StartDate ?? DateTimeOffset.Now.Date).DateTime.Date;var end=(EndDate ?? DateTimeOffset.Now.Date).DateTime.Date;if(end<start)throw new InvalidOperationException("End date must not precede start date.");var req=new CalculationRequest(start,end,areas,selectedTypes,selectedStates,QualificationMode);_logger.LogInformation("KPI calculation started: {Start:yyyy-MM-dd} to {End:yyyy-MM-dd}; areas: {Areas}; types: {Types}; states: {States}; mode: {Mode}",start,end,string.Join(", ",areas),string.Join(", ",selectedTypes),string.Join(", ",selectedStates),QualificationMode);var bugIds=await _api.QueryWorkItemIdsAsync(req,true,ct);var deliveryIds=await _api.QueryWorkItemIdsAsync(req,false,ct);_logger.LogInformation("WIQL returned {Bugs} bug IDs and {Delivery} delivery IDs",bugIds.Count,deliveryIds.Count);var bugRows=await _api.GetWorkItemsAsync(bugIds,ct);var deliveryRows=await _api.GetWorkItemsAsync(deliveryIds,ct);Bugs.Clear();foreach(var b in bugRows.Where(x=>x.CreatedDate?.Date>=start&&x.CreatedDate?.Date<=end))Bugs.Add(b);Delivered.Clear();var i=0;foreach(var item in deliveryRows){ct.ThrowIfCancellationRequested();i++;Operation=$"Processing item {i} of {deliveryRows.Count}…";var updates=await _api.GetUpdatesAsync(item.Id,ct);if(_qualification.Qualifies(updates,start,end,selectedStates,QualificationMode,out var done)){if(item.Effort is null){AddLog("Warning",$"Work item {item.Id} missing Effort field");continue;}item.DoneDate=done;item.QualificationMode=QualificationMode.ToString();Delivered.Add(item);}Progress=deliveryRows.Count==0?100:(double)i/deliveryRows.Count*100;}var result=_kpi.Calculate(Bugs,Delivered);RegisteredBugs=result.Bugs;DeliveredEffort=result.Effort;DeliveredWorkItems=result.DeliveredWorkItems;BugsPer100Effort=result.BugsPer100Effort;sw.Stop();Metadata=$"Areas: {areas.Count} | States: {selectedStates.Count} | Mode: {QualificationMode} | Duration: {sw.Elapsed.TotalSeconds:0.0}s | Retrieved: {bugIds.Count+deliveryIds.Count}";_logger.LogInformation("Calculation completed: {Bugs} bugs, {Effort} effort, {Items} delivered items, KPI {Kpi:0.00}",RegisteredBugs,DeliveredEffort,DeliveredWorkItems,BugsPer100Effort);OnPropertyChanged(nameof(FilteredBugs));OnPropertyChanged(nameof(FilteredDelivered));});}
+ [RelayCommand] private async Task GoAsync(){await RunAsync("Calculating KPI…",async ct=>{var sw=Stopwatch.StartNew();var areas=FlattenSelected(Areas).ToList();var selectedTypes=WorkItemTypeOptions.Where(x=>x.IsSelected).Select(x=>x.Name).ToList();var selectedStates=CompletedStateOptions.Where(x=>x.IsSelected).Select(x=>x.Name).ToList();var start=(StartDate ?? DateTimeOffset.Now.Date).DateTime.Date;var end=(EndDate ?? DateTimeOffset.Now.Date).DateTime.Date;if(end<start)throw new InvalidOperationException("End date must not precede start date.");var req=new CalculationRequest(start,end,areas,selectedTypes,selectedStates,QualificationMode);_logger.LogInformation("KPI calculation started: {Start:yyyy-MM-dd} to {End:yyyy-MM-dd}; areas: {Areas}; types: {Types}; states: {States}; mode: {Mode}",start,end,string.Join(", ",areas),string.Join(", ",selectedTypes),string.Join(", ",selectedStates),QualificationMode);var bugIds=await _api.QueryWorkItemIdsAsync(req,true,ct);var deliveryIds=await _api.QueryWorkItemIdsAsync(req,false,ct);_logger.LogInformation("WIQL returned {Bugs} bug IDs and {Delivery} delivery IDs",bugIds.Count,deliveryIds.Count);var bugRows=await _api.GetWorkItemsAsync(bugIds,ct);var deliveryRows=await _api.GetWorkItemsAsync(deliveryIds,ct);Bugs.Clear();foreach(var b in bugRows.Where(x=>x.CreatedDate?.Date>=start&&x.CreatedDate?.Date<=end))Bugs.Add(b);var mode=req.QualificationMode;
+var qualified=new System.Collections.Concurrent.ConcurrentDictionary<int,WorkItemRecord>();
+var completed=0;
+Operation=$"Processing {deliveryRows.Count} delivery candidates (max 6 concurrent)…";
+var progressReporter=new Progress<int>(_=>
+{
+    var current=Volatile.Read(ref completed);
+    if(!IsBusy || !Operation.StartsWith("Processing",StringComparison.Ordinal))return;
+    Operation=$"Processing {current} of {deliveryRows.Count} delivery candidates…";
+    Progress=deliveryRows.Count==0?100:100.0*current/deliveryRows.Count;
+});
+await Parallel.ForEachAsync(deliveryRows,new ParallelOptions{MaxDegreeOfParallelism=6,CancellationToken=ct},async (item,token)=>
+{
+    var updates=await _api.GetUpdatesAsync(item.Id,token);
+    if(_qualification.Qualifies(updates,start,end,selectedStates,mode,out var done))
+    {
+        if(item.Effort is null)_logger.LogWarning("Work item {Id} missing Effort field",item.Id);
+        else
+        {
+            item.DoneDate=done;
+            item.QualificationMode=mode.ToString();
+            qualified.TryAdd(item.Id,item);
+        }
+    }
+    ((IProgress<int>)progressReporter).Report(Interlocked.Increment(ref completed));
+});
+Delivered.Clear();
+foreach(var item in deliveryRows)if(qualified.ContainsKey(item.Id))Delivered.Add(item);
+Progress=100;
+Operation="Finalizing KPI…";
+_logger.LogInformation("Processed {Candidates} delivery candidates; {Qualified} qualified with effort",deliveryRows.Count,qualified.Count);
+var result=_kpi.Calculate(Bugs,Delivered);RegisteredBugs=result.Bugs;DeliveredEffort=result.Effort;DeliveredWorkItems=result.DeliveredWorkItems;BugsPer100Effort=result.BugsPer100Effort;sw.Stop();Metadata=$"Areas: {areas.Count} | States: {selectedStates.Count} | Mode: {QualificationMode} | Duration: {sw.Elapsed.TotalSeconds:0.0}s | Retrieved: {bugIds.Count+deliveryIds.Count}";_logger.LogInformation("Calculation completed: {Bugs} bugs, {Effort} effort, {Items} delivered items, KPI {Kpi:0.00}",RegisteredBugs,DeliveredEffort,DeliveredWorkItems,BugsPer100Effort);OnPropertyChanged(nameof(FilteredBugs));OnPropertyChanged(nameof(FilteredDelivered));});}
  [RelayCommand] private void Cancel(){_cts?.Cancel();Operation="Cancelling…";}
  [RelayCommand] private async Task ExportBugsAsync()=>await ExportAsync("Export registered bugs",(p,ct)=>_csv.ExportBugsAsync(p,Bugs,ct),"bugs.csv");
  [RelayCommand] private async Task ExportDeliveredAsync()=>await ExportAsync("Export delivered work",(p,ct)=>_csv.ExportDeliveredAsync(p,Delivered,ct),"delivered-work.csv");
