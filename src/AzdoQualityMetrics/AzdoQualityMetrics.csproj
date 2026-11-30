@@ -24,6 +24,13 @@
     <PackageReference Include="Serilog.Sinks.Debug" Version="3.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../../tools/ConfigTransform/ConfigTransform.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;RuntimeIdentifiers;SelfContained;PublishSingleFile;PublishTrimmed;PublishReadyToRun;PublishAot" />
+  </ItemGroup>
+
   <!-- Never copy source config files directly. The merged file below is the only one shipped. -->
   <ItemGroup>
     <None Update="appsettings*.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
@@ -31,13 +38,17 @@
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
 
-  <Target Name="MergeEnvironmentAppSettings" BeforeTargets="AssignTargetPaths;GetCopyToPublishDirectoryItems" Condition="'$(DesignTimeBuild)' != 'true'">
+  <Target Name="MergeEnvironmentAppSettings" BeforeTargets="AssignTargetPaths;GetCopyToPublishDirectoryItems" DependsOnTargets="ResolveProjectReferences" Condition="'$(DesignTimeBuild)' != 'true'">
     <PropertyGroup>
       <_EnvironmentSettingsFile>$(MSBuildProjectDirectory)/appsettings.$(ConfigEnvironment).json</_EnvironmentSettingsFile>
       <_TransformProject>$(MSBuildProjectDirectory)/../../tools/ConfigTransform/ConfigTransform.csproj</_TransformProject>
       <MergedAppSettings>$(IntermediateOutputPath)merged-config/appsettings.json</MergedAppSettings>
     </PropertyGroup>
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="dotnet run --project &quot;$(_TransformProject)&quot; --configuration Release -- &quot;$(MSBuildProjectDirectory)/appsettings.json&quot; &quot;$(_EnvironmentSettingsFile)&quot; &quot;$(MergedAppSettings)&quot;" />
+    <MSBuild Projects="$(_TransformProject)" Targets="GetTargetPath"
+             RemoveProperties="RuntimeIdentifier;RuntimeIdentifiers;SelfContained;PublishSingleFile;PublishTrimmed;PublishReadyToRun;PublishAot">
+      <Output TaskParameter="TargetOutputs" ItemName="_TransformAssembly" />
+    </MSBuild>
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="dotnet &quot;@(_TransformAssembly)&quot; &quot;$(MSBuildProjectDirectory)/appsettings.json&quot; &quot;$(_EnvironmentSettingsFile)&quot; &quot;$(MergedAppSettings)&quot;" />
     <ItemGroup>
       <Content Include="$(MergedAppSettings)" Link="appsettings.json" TargetPath="appsettings.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
       <FileWrites Include="$(MergedAppSettings)" />
